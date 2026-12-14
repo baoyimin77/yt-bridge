@@ -1,0 +1,5 @@
+.venv/
+bgutil/
+inbox/
+*.log
+__pycache__/
