@@ -1,8 +1,24 @@
 # yt-bridge
 
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![Release](https://img.shields.io/github/v/release/baoyimin77/yt-bridge)
+![Shell](https://img.shields.io/badge/shell-bash-lightgrey.svg)
+
 A small, reliable download bridge for video creators: **yt-dlp + a local
 PO-token provider**, wired together so downloads just work — no account
 cookies, no browser session, no missing formats.
+
+![yt-bridge doctor output and fail-loud refusal, real output from a test install](docs/demo-terminal.png)
+
+## Plain yt-dlp vs yt-bridge
+
+| Situation | Plain yt-dlp | yt-bridge |
+|---|---|---|
+| No PO token | Higher formats silently missing | Local provider mints tokens; full format list |
+| Vertical 720p with `height=720` | Silently falls back to 360p | Selector tries `width=720` next; keeps 720p |
+| Token provider down/stale | Downloads degraded formats, no error | Health-checks `/ping`, restarts stale listener, **refuses to download blind** |
+| Something broken | Guess which piece failed | `./doctor.sh` names the failing piece |
+| Setup | Manual venv + provider wiring | `./install.sh` builds everything in-repo |
 
 I maintain this because I use it every day in my own video production
 pipeline (downloading my own and licensed source material for editing).
@@ -89,6 +105,26 @@ server, and verifies both. Everything lives inside the repo directory
 
 Run downloads one at a time — concurrent instances can race on the
 provider port.
+
+## Troubleshooting
+
+**"provider is not built yet"** — run `./install.sh`, then `./doctor.sh`.
+The bridge now fails fast with this message instead of waiting out a
+startup loop.
+
+**"provider did not come up"** — run `./doctor.sh`; it checks python,
+node, ffmpeg, the venv, the plugin, the provider build and the live
+`/ping` answer, and names the failing piece. Provider logs land in
+`provider.log` in the repo directory.
+
+**Downloads still look low-resolution** — check the format list with
+`./.venv/bin/yt-dlp -F <url>`. If high formats are missing there, the
+provider is not minting tokens (see `provider.log`); if they are
+present, the selector picked correctly and the source itself is low.
+
+**Port 4416 already in use** — a stale provider from an earlier run is
+normal: the bridge health-checks it and reuses it if healthy, or kills
+it by PID and starts a fresh one. To use another port, set `POT_PORT`.
 
 ## Configuration
 
