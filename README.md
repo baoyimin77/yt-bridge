@@ -72,7 +72,11 @@ proxy your traffic.
 - Linux or macOS with `bash`, `curl`, `python3` (3.10+)
 - Node.js 18+ (runs the PO-token provider and serves as yt-dlp's JS runtime)
 - `git` (used once by the installer)
-- Optional: `ffmpeg` (yt-dlp needs it to merge separate audio/video streams)
+- yt-dlp 2025.01.01 or newer (the installer installs a current one;
+  older versions exit 3)
+- Optional: `ffmpeg` (yt-dlp needs it to merge separate audio/video
+  streams; `ffprobe` from the same package is used to verify the
+  downloaded resolution)
 
 ## Install
 
@@ -99,12 +103,53 @@ server, and verifies both. Everything lives inside the repo directory
 # With subtitles and thumbnail
 ./yt-bridge.sh --subs --thumb "https://www.youtube.com/watch?v=VIDEO_ID"
 
+# Accept a lower quality if 720p is not reachable (see Exit codes)
+./yt-bridge.sh --allow-degraded "https://www.youtube.com/watch?v=VIDEO_ID"
+
+# Version / help
+./yt-bridge.sh --version
+./yt-bridge.sh --help
+
 # Check the whole stack
 ./doctor.sh
 ```
 
 Run downloads one at a time — concurrent instances can race on the
 provider port.
+
+## Exit codes
+
+yt-bridge probes the format list before downloading and refuses to
+silently degrade: if the requested quality is unreachable, it exits 5
+without downloading, unless you pass `--allow-degraded`. After a
+download, the actual resolution is verified with ffprobe when
+available. Every run ends with a machine-readable summary line on
+stderr, e.g. `yt-bridge: result=degraded requested=720 got=360`.
+
+| Code | Meaning | File produced |
+|---|---|---|
+| 0 | Downloaded at the requested quality | Yes |
+| 2 | Usage error (missing URL, non-numeric size, unknown option) | No |
+| 3 | yt-dlp missing or older than 2025.01.01 (run `./install.sh`) | No |
+| 4 | PO-token provider unavailable (nothing downloaded) | No |
+| 5 | Requested quality unreachable; refused to degrade | No |
+| 6 | Probe or download failure (yt-dlp side; summary carries `ytdlp_exit=N`) | No |
+| 7 | Downloaded, but below the requested quality (degraded) | Yes |
+
+Exit 7 normally happens only with `--allow-degraded`; it is also used
+when post-download verification finds a lower quality than the probe
+predicted. Quality-gate scripts can treat 7 as "success with
+warning":
+
+```bash
+./yt-bridge.sh "$url" 720
+case $? in
+  0) echo "ok" ;;
+  7) echo "downloaded but degraded — flag for review" ;;
+  5) echo "quality unreachable — retry with --allow-degraded or lower size" ;;
+  *) echo "failed" ;;
+esac
+```
 
 ## Troubleshooting
 
@@ -117,10 +162,15 @@ node, ffmpeg, the venv, the plugin, the provider build and the live
 `/ping` answer, and names the failing piece. Provider logs land in
 `provider.log` in the repo directory.
 
-**Downloads still look low-resolution** — check the format list with
-`./.venv/bin/yt-dlp -F <url>`. If high formats are missing there, the
-provider is not minting tokens (see `provider.log`); if they are
-present, the selector picked correctly and the source itself is low.
+**Downloads still look low-resolution** — since v1.0.2 the script
+says so out loud: exit 5 means the requested quality was unreachable
+and nothing was downloaded; exit 7 means it downloaded below the
+requested quality (only with `--allow-degraded`, or when
+post-download verification disagrees with the probe). To inspect
+manually, check the format list with `./.venv/bin/yt-dlp -F <url>`.
+If high formats are missing there, the provider is not minting
+tokens (see `provider.log`); if they are present, the selector
+picked correctly and the source itself is low.
 
 **Port 4416 already in use** — a stale provider from an earlier run is
 normal: the bridge health-checks it and reuses it if healthy, or kills
@@ -146,9 +196,14 @@ for most public videos. Age-restricted or members-only content still
 needs your own account, which is out of scope here.
 
 **Why does the script refuse to download sometimes?**
-If the provider does not answer `/ping` with a healthy response after
-a restart attempt, the script exits instead of downloading degraded
-formats. Run `./doctor.sh` to see which piece is unhappy.
+Two different refusals, with different exit codes. If the provider
+does not answer `/ping` with a healthy response after a restart
+attempt, the script exits 4 instead of downloading degraded formats —
+run `./doctor.sh` to see which piece is unhappy. If the provider is
+fine but the requested quality is not among the reachable formats,
+the script exits 5 without downloading; re-run with
+`--allow-degraded` to accept the best reachable quality (exit 7), or
+lower the size.
 
 **Is this affiliated with yt-dlp or bgutil?**
 No. yt-bridge is just glue and operational hardening around two
